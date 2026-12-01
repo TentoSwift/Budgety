@@ -15,7 +15,6 @@
 //
 
 import Foundation
-import CoreData
 import AppKit
 
 enum MCPServer {
@@ -30,19 +29,44 @@ enum MCPServer {
     /// (add/get) で `PersistenceController.shared` 経由で読み込む。これにより initialize /
     /// tools/list は CloudKit 無しでも応答でき、データ操作時のみストアを開く。
     static func run() -> Never {
-        // .app バンドルのバイナリを直接起動すると macOS は「GUI アプリ起動」として扱い、Dock に
-        // 2 つ目の Budgety が出る / この --mcp プロセスは通常の AppKit イベントループを回さないため
-        // 「応答なし」になる。バックグラウンドエージェント化 (.prohibited) して Dock/UI に出さない。
-        NSApplication.shared.setActivationPolicy(.prohibited)
+        // CloudKit also uses NSApplication when a tool opens the store. Finish AppKit
+        // launch so Finder can deliver a reopen event even when MCP started first.
+        let application = NSApplication.shared
+        application.setActivationPolicy(.prohibited)
+        let delegate = MCPApplicationDelegate()
+        application.delegate = delegate
         log("Budgety MCP server starting…")
-        // 読み取りループは別スレッド (readLine がブロックするため)。main スレッドは RunLoop を
-        // 回して @MainActor (= main スレッド) のツール実行を処理させる。
         Thread.detachNewThread {
             serveLoop()
             exit(0)   // stdin が閉じた = クライアント終了
         }
-        RunLoop.main.run()
-        exit(0)   // 到達しない
+        withExtendedLifetime(delegate) { application.run() }
+        exit(0)
+    }
+
+    private final class MCPApplicationDelegate: NSObject, NSApplicationDelegate {
+        private var isLaunchingGUI = false
+
+        func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+            guard !isLaunchingGUI, let id = Bundle.main.bundleIdentifier else { return false }
+            if let gui = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+                .first(where: { $0.activationPolicy == .regular && $0 != .current }) {
+                DistributedNotificationCenter.default().postNotificationName(
+                    BudgetyMacAppDelegate.showMainWindowNotification,
+                    object: String(gui.processIdentifier), userInfo: nil, deliverImmediately: true
+                )
+                gui.activate()
+                return false
+            }
+            isLaunchingGUI = true
+            let config = NSWorkspace.OpenConfiguration()
+            config.createsNewApplicationInstance = true
+            NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, error in
+                self.isLaunchingGUI = false
+                if let error { MCPServer.log("GUI launch failed: \(error)") }
+            }
+            return false
+        }
     }
 
     /// `--mcp-install`: Claude Code への登録コマンドを stdout に出力する。

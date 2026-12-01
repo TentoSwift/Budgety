@@ -103,6 +103,9 @@ struct BudgetyMacApp: App {
                 }
                 #endif
         }
+        .onChange(of: appDelegate.mainWindowRequest) {
+            openWindow(id: "main")
+        }
         .onChange(of: siriNavigation.selection, initial: true) { _, selection in
             if selection != nil { openWindow(id: "main") }
         }

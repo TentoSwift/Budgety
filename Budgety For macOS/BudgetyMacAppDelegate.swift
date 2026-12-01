@@ -10,15 +10,34 @@
 //
 
 import AppKit
+import Combine
 import CloudKit
 import CoreData
 import os
 
-final class BudgetyMacAppDelegate: NSObject, NSApplicationDelegate {
+final class BudgetyMacAppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
+    static let showMainWindowNotification = Notification.Name("com.tento.budgety.showMainWindow")
+    @Published private(set) var mainWindowRequest = 0
+
     private static let log = Logger(subsystem: "com.tento.budgety", category: "ShareAccept")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Self.log.notice("BudgetyMacAppDelegate launched")
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(showMainWindow),
+            name: Self.showMainWindowNotification,
+            object: String(ProcessInfo.processInfo.processIdentifier),
+            suspensionBehavior: .deliverImmediately
+        )
+    }
+
+    @objc private func showMainWindow() {
+        if let main = NSApp.windows.first(where: { $0.identifier?.rawValue == "main" }) {
+            if main.isMiniaturized { main.deminiaturize(nil) }
+            main.makeKeyAndOrderFront(nil)
+        } else {
+            mainWindowRequest += 1
+        }
     }
 
     func application(_ application: NSApplication,
